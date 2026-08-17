@@ -6,7 +6,9 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -31,14 +34,10 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Contrast
-import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -62,10 +61,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -114,40 +116,81 @@ private data class SentenceUi(
     val translating: Boolean get() = translation == null && error == null
 }
 
-/** 阅读主题 → 全界面配色 */
-private fun themeScheme(theme: String): ColorScheme = when (theme) {
-    "dark" -> darkColorScheme(
-        background = Color(0xFF101014), surface = Color(0xFF1B1B22),
-        surfaceContainer = Color(0xFF1B1B22), onSurface = Color(0xFFE8E6E3),
-        onSurfaceVariant = Color(0xFFB0AEAA), primary = Color(0xFFBB86FC),
-        onPrimary = Color(0xFF1B1B22), primaryContainer = Color(0xFF332244),
-        onPrimaryContainer = Color(0xFFE9D6FF), surfaceVariant = Color(0xFF26262E),
-        outline = Color(0xFF8A8884), error = Color(0xFFCF6679),
-    )
-    "sepia" -> lightColorScheme(
-        background = Color(0xFFF5ECD9), surface = Color(0xFFEDE3CC),
-        surfaceContainer = Color(0xFFE5DAC0), onSurface = Color(0xFF4B3B2A),
-        onSurfaceVariant = Color(0xFF7A6A55), primary = Color(0xFF8A6D3B),
-        onPrimary = Color(0xFFFFFBF0), primaryContainer = Color(0xFFE3D2B4),
-        onPrimaryContainer = Color(0xFF4B3B2A), surfaceVariant = Color(0xFFE4D8BE),
-        outline = Color(0xFF9A8B74), error = Color(0xFFB3261E),
-    )
-    else -> lightColorScheme(
-        background = Color(0xFFFFFFFF), surface = Color(0xFFF7F7F5),
-        surfaceContainer = Color(0xFFEFEFED), onSurface = Color(0xFF2B2B2B),
-        onSurfaceVariant = Color(0xFF6E6E6E), primary = Color(0xFF2F6FD6),
+/** 背景预设 → (背景色, 文字色)。配色参考微信读书：白天/黑夜/护眼 */
+private data class ReaderColors(val bg: Color, val fg: Color)
+
+private const val PRESET_DAY = "day"
+private const val PRESET_NIGHT = "night"
+private const val PRESET_EYE = "eye"
+private const val PRESET_CUSTOM = "custom"
+
+private fun presetColors(preset: String, customBg: String, customFg: String): ReaderColors = when (preset) {
+    // 微信读书白天：白底 · 深灰黑字
+    PRESET_DAY -> ReaderColors(Color(0xFFFFFFFF), Color(0xFF2B2B2B))
+    // 微信读书黑夜：近黑底 · 柔和浅灰字
+    PRESET_NIGHT -> ReaderColors(Color(0xFF101014), Color(0xFF9A9A9A))
+    // 微信读书护眼：豆绿底 · 深灰字
+    PRESET_EYE -> ReaderColors(Color(0xFFC7EDCC), Color(0xFF3F3F3F))
+    // 自定义：用户自选背景与文字色
+    else -> ReaderColors(parseHexColor(customBg), parseHexColor(customFg))
+}
+
+/** #RRGGBB / #AARRGGBB → Color；解析失败回退白色 */
+private fun parseHexColor(hex: String): Color = runCatching {
+    val v = hex.trim().removePrefix("#")
+    val argb = when (v.length) {
+        6 -> (0xFF000000L or v.toLong(16))
+        8 -> v.toLong(16)
+        else -> return@runCatching Color.White
+    }
+    Color(argb.toInt())
+}.getOrDefault(Color.White)
+
+/** 阅读界面配色：背景/前景跟随当前阅读配色，控件的亮暗模式由背景亮度决定 */
+private fun themeScheme(colors: ReaderColors, preset: String): ColorScheme {
+    val dark = colors.bg.luminance() < 0.4f
+    val bg = colors.bg
+    val fg = colors.fg
+    if (dark) {
+        return darkColorScheme(
+            background = bg, surface = bg.copy(alpha = 1f),
+            surfaceContainer = bg.lighten(0.08f), onSurface = fg,
+            onSurfaceVariant = fg.copy(alpha = 0.78f), primary = Color(0xFF8F8FFF),
+            onPrimary = Color(0xFF101014), primaryContainer = Color(0xFF2A2A3E),
+            onPrimaryContainer = Color(0xFFD6D6FF), surfaceVariant = bg.lighten(0.12f),
+            outline = fg.copy(alpha = 0.55f), error = Color(0xFFCF6679),
+        )
+    }
+    return lightColorScheme(
+        background = bg, surface = bg.copy(alpha = 1f),
+        surfaceContainer = bg.darken(0.03f), onSurface = fg,
+        onSurfaceVariant = fg.copy(alpha = 0.72f), primary = Color(0xFF2F6FD6),
         onPrimary = Color(0xFFFFFFFF), primaryContainer = Color(0xFFDCE7FB),
-        onPrimaryContainer = Color(0xFF1B3A6B), surfaceVariant = Color(0xFFECECEA),
-        outline = Color(0xFF979797), error = Color(0xFFB3261E),
+        onPrimaryContainer = Color(0xFF1B3A6B), surfaceVariant = bg.darken(0.05f),
+        outline = fg.copy(alpha = 0.5f), error = Color(0xFFB3261E),
     )
 }
+
+private fun Color.lighten(f: Float): Color = Color(
+    red = red + (1f - red) * f,
+    green = green + (1f - green) * f,
+    blue = blue + (1f - blue) * f,
+    alpha = alpha,
+)
+
+private fun Color.darken(f: Float): Color = Color(
+    red = red * (1f - f),
+    green = green * (1f - f),
+    blue = blue * (1f - f),
+    alpha = alpha,
+)
 
 /**
  * 阅读器（微信读书式）：
  * - 上下滑动翻页时自动进入全屏沉浸；点击页面空白处或双指向内捏合退出沉浸
- * - 顶部细栏：返回 + 章节标题；底部控制栏：上一章/下一章/目录/A-/A+/主题
- * - 主题应用到整个界面（含 WebView 背景与网页内容，夜间无白边）
- * - 进度精确到像素级保存与恢复
+ * - 顶部细栏：返回 + 章节标题；底部控制栏：上一章/下一章/目录/界面
+ * - 「界面」面板：字体大小 / 页边距 / 文字颜色 / 背景（白天·黑夜·护眼·自定义，配色参考微信读书）
+ * - 背景预设与自定义色持久化，下次阅读沿用；进度精确到像素级保存与恢复
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -162,14 +205,17 @@ fun ReaderScreen(bookId: Long, onBack: () -> Unit) {
     var chapterIndex by rememberSaveable(bookId) { mutableIntStateOf(-1) }
     var fontSize by rememberSaveable(bookId) { mutableIntStateOf(container.settings.fontSp) }
     var lineHeight by rememberSaveable(bookId) { mutableFloatStateOf(container.settings.lineHeight) }
-    var readerTheme by rememberSaveable(bookId) { mutableStateOf(container.settings.readerTheme) }
+    var marginPx by rememberSaveable(bookId) { mutableIntStateOf(container.settings.marginPx) }
+    var bgPreset by rememberSaveable(bookId) { mutableStateOf(container.settings.bgPreset) }
+    var customBg by rememberSaveable(bookId) { mutableStateOf(container.settings.customBgColor) }
+    var customFg by rememberSaveable(bookId) { mutableStateOf(container.settings.customFgColor) }
 
     var webView by remember { mutableStateOf<ReaderWebView?>(null) }
     var wordCard by remember { mutableStateOf<WordCardUi?>(null) }
     var sentenceUi by remember { mutableStateOf<SentenceUi?>(null) }
     var busy by remember { mutableStateOf(false) }
     var showChapters by remember { mutableStateOf(false) }
-    var showThemeMenu by remember { mutableStateOf(false) }
+    var showSettingsPanel by remember { mutableStateOf(false) }
     // 沉浸模式：true = 隐藏系统栏 + 控制栏
     var immersive by rememberSaveable(bookId) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -216,16 +262,45 @@ fun ReaderScreen(bookId: Long, onBack: () -> Unit) {
 
     fun applyReaderCss() {
         val wv = webView ?: return
-        val bgColor = when (readerTheme) {
-            "dark" -> Color(0xFF121212)
-            "sepia" -> Color(0xFFF5ECD9)
-            else -> Color(0xFFFFFFFF)
-        }
-        wv.setBackgroundColor(bgColor.toArgb())
+        val colors = presetColors(bgPreset, customBg, customFg)
+        val bgHex = "#%06X".format(colors.bg.toArgb() and 0xFFFFFF)
+        val fgHex = "#%06X".format(colors.fg.toArgb() and 0xFFFFFF)
+        wv.setBackgroundColor(colors.bg.toArgb())
         wv.evaluateJavascript(
-            "(function(){var r=window.__reader;if(!r)return;r.setTheme('$readerTheme');r.setFontSize($fontSize);r.setLineHeight($lineHeight);})();",
+            "(function(){var r=window.__reader;if(!r)return;r.setColors('$bgHex','$fgHex');" +
+                "r.setMargin($marginPx);r.setFontSize($fontSize);r.setLineHeight($lineHeight);})();",
             null,
         )
+    }
+
+    /** 把当前 assets 里的 reader.js / reader.css 运行时注入页面，覆盖旧书里的旧版脚本 */
+    fun injectLatestReaderRuntime(wv: WebView?) {
+        if (wv == null) return
+        val js = runCatching {
+            context.assets.open("reader/reader.js").bufferedReader().use { it.readText() }
+        }.getOrNull() ?: return
+        val css = runCatching {
+            context.assets.open("reader/reader.css").bufferedReader().use { it.readText() }
+        }.getOrNull() ?: ""
+        // 重置加载标记后重跑 reader.js；css 以追加 style 覆盖旧变量定义
+        val jsLit = JSONObject.quote(js)
+        val cssLit = JSONObject.quote(css)
+        wv.evaluateJavascript(
+            "(function(){try{window.__pocketReaderLoaded=false;}catch(e){}" +
+                "var s=document.createElement('script');s.textContent=$jsLit;" +
+                "(document.head||document.documentElement).appendChild(s);" +
+                "var st=document.getElementById('pr-runtime-css');" +
+                "if(st)st.textContent=$cssLit;else{st=document.createElement('style');st.id='pr-runtime-css';" +
+                "st.textContent=$cssLit;(document.head||document.documentElement).appendChild(st);}})();",
+            null,
+        )
+    }
+
+    /** 切换背景预设：day / night / eye / custom */
+    fun setBgPreset(preset: String) {
+        if (preset !in setOf(PRESET_DAY, PRESET_NIGHT, PRESET_EYE, PRESET_CUSTOM)) return
+        bgPreset = preset
+        container.settings.bgPreset = preset
     }
 
     /** 用绝对像素恢复滚动位置（比百分比精确到段落级） */
@@ -280,6 +355,21 @@ fun ReaderScreen(bookId: Long, onBack: () -> Unit) {
         showChapters = false
     }
 
+    /** 自定义配色：设置背景色 / 文字色（hex #RRGGBB），并切到自定义预设 */
+    fun pickCustomColor(bg: String? = null, fg: String? = null) {
+        if (bg != null) {
+            customBg = bg
+            container.settings.customBgColor = bg
+        }
+        if (fg != null) {
+            customFg = fg
+            container.settings.customFgColor = fg
+        }
+        bgPreset = PRESET_CUSTOM
+        container.settings.bgPreset = PRESET_CUSTOM
+    }
+
+    /** 改变字号（CSS px） */
     fun changeFont(delta: Int) {
         val next = (fontSize + delta).coerceIn(12, 28)
         if (next != fontSize) {
@@ -288,10 +378,13 @@ fun ReaderScreen(bookId: Long, onBack: () -> Unit) {
         }
     }
 
-    fun cycleTheme(theme: String) {
-        readerTheme = theme
-        container.settings.readerTheme = theme
-        showThemeMenu = false
+    /** 改变页边距（左右 padding，CSS px） */
+    fun changeMargin(delta: Int) {
+        val next = (marginPx + delta).coerceIn(6, 48)
+        if (next != marginPx) {
+            marginPx = next
+            container.settings.marginPx = next
+        }
     }
 
     fun handleProbe(doubleTap: Boolean, x: Int, y: Int) {
@@ -338,8 +431,8 @@ fun ReaderScreen(bookId: Long, onBack: () -> Unit) {
 
     // 章节加载
     LaunchedEffect(book?.id, chapterIndex) { loadChapter() }
-    // 样式变化只刷 CSS
-    LaunchedEffect(fontSize, lineHeight, readerTheme) { applyReaderCss() }
+    // 样式变化只刷 CSS（字体/行高/页边距/背景预设/自定义色）
+    LaunchedEffect(fontSize, lineHeight, marginPx, bgPreset, customBg, customFg) { applyReaderCss() }
 
     // 退出/后台时保存
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -354,7 +447,8 @@ fun ReaderScreen(bookId: Long, onBack: () -> Unit) {
         }
     }
 
-    val scheme = themeScheme(readerTheme)
+    val colors = presetColors(bgPreset, customBg, customFg)
+    val scheme = themeScheme(colors, bgPreset)
     MaterialTheme(colorScheme = scheme) {
         Box(Modifier.fillMaxSize().background(scheme.background)) {
 
@@ -382,6 +476,9 @@ fun ReaderScreen(bookId: Long, onBack: () -> Unit) {
                         webViewClient = object : WebViewClient() {
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
+                                // 运行时重注入最新阅读脚本/样式：旧书（导入时写入的旧版
+                                // reader.js/css）也即时获得 setColors/setMargin 等新能力
+                                injectLatestReaderRuntime(view)
                                 applyReaderCss()
                                 // CSS 应用后延迟恢复滚动位置，确保排版已稳定
                                 if (chapterIndex == book?.lastChapter) {
@@ -428,7 +525,7 @@ fun ReaderScreen(bookId: Long, onBack: () -> Unit) {
                 }
             }
 
-            // ── 底部控制栏（沉浸时隐藏；无进度显示） ──────────────────────
+            // ── 底部控制栏（沉浸时隐藏；上一章/下一章/目录/界面） ────────
             if (!immersive) {
                 Row(
                     Modifier
@@ -449,24 +546,8 @@ fun ReaderScreen(bookId: Long, onBack: () -> Unit) {
                     IconButton(onClick = { showChapters = true }) {
                         Icon(Icons.Default.List, contentDescription = "目录")
                     }
-                    IconButton(onClick = { changeFont(-1) }) { Text("A-", style = MaterialTheme.typography.labelLarge) }
-                    IconButton(onClick = { changeFont(1) }) { Text("A+", style = MaterialTheme.typography.labelLarge) }
-                    Box {
-                        IconButton(onClick = { showThemeMenu = true }) {
-                            Icon(
-                                when (readerTheme) {
-                                    "dark" -> Icons.Default.DarkMode
-                                    "sepia" -> Icons.Default.LightMode
-                                    else -> Icons.Default.Contrast
-                                },
-                                contentDescription = "主题",
-                            )
-                        }
-                        DropdownMenu(expanded = showThemeMenu, onDismissRequest = { showThemeMenu = false }) {
-                            DropdownMenuItem(text = { Text("☀ 白底") }, onClick = { cycleTheme("light") })
-                            DropdownMenuItem(text = { Text("📖 羊皮纸") }, onClick = { cycleTheme("sepia") })
-                            DropdownMenuItem(text = { Text("🌙 夜间") }, onClick = { cycleTheme("dark") })
-                        }
+                    IconButton(onClick = { showSettingsPanel = true }) {
+                        Icon(Icons.Default.Settings, contentDescription = "界面")
                     }
                 }
             }
@@ -524,10 +605,170 @@ fun ReaderScreen(bookId: Long, onBack: () -> Unit) {
                 Spacer(Modifier.navigationBarsPadding().height(8.dp))
             }
         }
+
+        // 界面设置面板
+        if (showSettingsPanel) {
+            ModalBottomSheet(onDismissRequest = { showSettingsPanel = false }) {
+                SettingsPanelContent(
+                    fontSize = fontSize,
+                    marginPx = marginPx,
+                    bgPreset = bgPreset,
+                    customBg = customBg,
+                    customFg = customFg,
+                    onFontChange = { changeFont(it) },
+                    onMarginChange = { changeMargin(it) },
+                    onPreset = { setBgPreset(it) },
+                    onPickColor = { bg, fg -> pickCustomColor(bg, fg) },
+                )
+            }
+        }
     }
 }
 
-// ---------------- 弹层卡片 ----------------
+// ---------------- 界面设置面板 ----------------
+
+private val PRESET_OPTIONS = listOf(
+    Triple(PRESET_DAY, "☀ 白天", "#FFFFFF"),
+    Triple(PRESET_NIGHT, "🌙 黑夜", "#101014"),
+    Triple(PRESET_EYE, "🌿 护眼", "#C7EDCC"),
+    Triple(PRESET_CUSTOM, "🎨 自定义", "#F5ECD9"),
+)
+
+/** 常用自定义背景色 */
+private val CUSTOM_BG_COLORS = listOf(
+    0xFFFFFFFF, 0xFFF5ECD9, 0xFFC7EDCC, 0xFFFDF6E3,
+    0xFFE8F0E8, 0xFFDCE9F5, 0xFFEFEFEF, 0xFF2C2C2E,
+)
+
+/** 常用自定义文字色 */
+private val CUSTOM_FG_COLORS = listOf(
+    0xFF2B2B2B, 0xFF4B3B2A, 0xFF3F3F3F, 0xFF1B3A6B,
+    0xFF6E2F2F, 0xFF2F5D3A, 0xFFE8E6E3, 0xFF9A9A9A,
+)
+
+private fun Long.toColorHex(): String = "#%06X".format(this and 0xFFFFFF)
+
+@Composable
+private fun SettingsPanelContent(
+    fontSize: Int,
+    marginPx: Int,
+    bgPreset: String,
+    customBg: String,
+    customFg: String,
+    onFontChange: (Int) -> Unit,
+    onMarginChange: (Int) -> Unit,
+    onPreset: (String) -> Unit,
+    onPickColor: (String?, String?) -> Unit,
+) {
+    val fullWidth = Modifier.fillMaxWidth()
+    Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 12.dp)) {
+        Text("界面设置", style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(vertical = 4.dp))
+        Spacer(Modifier.height(4.dp))
+
+        // ── 字体大小 ─────────────────────────────────────────────
+        SettingRow(label = "字体大小") {
+            Text("A-", style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.clickable { onFontChange(-1) }.padding(horizontal = 10.dp))
+            Text("$fontSize", style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.width(34.dp),
+                textAlign = TextAlign.Center)
+            Text("A+", style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.clickable { onFontChange(1) }.padding(horizontal = 10.dp))
+        }
+
+        // ── 页边距 ───────────────────────────────────────────────
+        SettingRow(label = "页边距") {
+            Text("−", style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.clickable { onMarginChange(-2) }.padding(horizontal = 12.dp))
+            Text("$marginPx", style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.width(34.dp),
+                textAlign = TextAlign.Center)
+            Text("＋", style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.clickable { onMarginChange(2) }.padding(horizontal = 12.dp))
+        }
+
+        HorizontalDivider(Modifier.padding(vertical = 10.dp))
+
+        // ── 背景预设 ─────────────────────────────────────────────
+        Text("背景", style = MaterialTheme.typography.labelLarge)
+        Spacer(Modifier.height(8.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PRESET_OPTIONS.forEach { (preset, label, _) ->
+                val selected = preset == bgPreset
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(
+                        if (selected) 1.5.dp else 0.5.dp,
+                        if (selected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.outline,
+                    ),
+                    modifier = Modifier.weight(1f).clickable { onPreset(preset) },
+                ) {
+                    Text(label, style = MaterialTheme.typography.bodySmall,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(vertical = 8.dp).fillMaxWidth())
+                }
+            }
+        }
+
+        if (bgPreset == PRESET_CUSTOM) {
+            Spacer(Modifier.height(14.dp))
+            Text("自定义背景色", style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.height(6.dp))
+            ColorSwatchRow(
+                colors = CUSTOM_BG_COLORS.map { it.toColorHex() },
+                selected = customBg,
+                onSelect = { onPickColor(it, null) },
+            )
+            Spacer(Modifier.height(12.dp))
+            Text("自定义文字色", style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.height(6.dp))
+            ColorSwatchRow(
+                colors = CUSTOM_FG_COLORS.map { it.toColorHex() },
+                selected = customFg,
+                onSelect = { onPickColor(null, it) },
+            )
+        }
+
+        Spacer(Modifier.navigationBarsPadding().height(8.dp))
+    }
+}
+
+@Composable
+private fun SettingRow(label: String, content: @Composable () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.weight(1f))
+        Row(verticalAlignment = Alignment.CenterVertically) { content() }
+    }
+}
+
+@Composable
+private fun ColorSwatchRow(colors: List<String>, selected: String, onSelect: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        colors.forEach { hex ->
+            val isSel = hex.equals(selected, ignoreCase = true)
+            Box(
+                Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(parseHexColor(hex))
+                    .border(if (isSel) 2.dp else 0.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                    .clickable { onSelect(hex) },
+            )
+        }
+    }
+}
 
 @Composable
 private fun WordCard(state: WordCardUi, onClose: () -> Unit) {

@@ -6,6 +6,9 @@
  *
  * 说明：单点取词 + 双击取整句的时序判定由原生侧（ReaderWebView）完成，
  * 本脚本只负责“坐标 → 单词/句子”的解析。
+ *
+ * v1.2.0：新增 setColors(bg, fg)（白天/黑夜/护眼/自定义换肤与文字色）
+ * 与 setMargin(px)（左右页边距）；主题通过 CSS 变量即时生效。
  */
 (function (global) {
     "use strict";
@@ -87,7 +90,7 @@
     /*
      * 动态注入“阅读强制样式”：加 !important 以压过书籍自带 CSS，
      * 消除左右白边，并保证 html/body 背景跟随主题（夜间模式无白边）。
-     * 运行时生效，因此旧书（导入时注入的旧 css）也会被纠正。
+     * 运行时生效，因此旧书也会被纠正。
      */
     function ensureBaseStyle() {
         var style = document.getElementById("pr-base");
@@ -96,29 +99,44 @@
         style.id = "pr-base";
         style.textContent =
             "html,body{margin:0!important;padding:0!important;}" +
-            "body{padding:14px 0 48px!important;}" +
+            "body{padding:14px var(--mx,18px) 48px!important;}" +
+            "html,body{background:var(--bg,#ffffff)!important;color:var(--fg,#2b2b2b)!important;}" +
             "/* 横向清零：消除书籍自带 CSS 的左右边距/宽度约束导致的白边 */" +
             "html,body,div,p,section,article,main,header,footer,nav,aside,figure,blockquote," +
             "h1,h2,h3,h4,h5,h6,dl,dd,dt,address,hr{" +
             "margin-left:0!important;margin-right:0!important;" +
             "padding-left:0!important;padding-right:0!important;" +
-            "max-width:none!important;width:auto!important;}" +
-            "body.theme-light{background:#ffffff!important;color:#2c2c2e!important;}" +
-            "body.theme-sepia{background:#f5ecd9!important;color:#433422!important;}" +
-            "body.theme-dark{background:#121212!important;color:#cfcfcf!important;}";
+            "max-width:none!important;width:auto!important;}";
         var head = document.head || document.documentElement;
         head.appendChild(style);
         return style;
     }
 
+    /** 应用预设/自定义配色：bg/fg 为 #RRGGBB 或 #RRGGBBAA */
+    function setColors(bg, fg) {
+        var root = document.documentElement;
+        root.style.setProperty("--bg", bg);
+        root.style.setProperty("--fg", fg);
+        root.style.background = bg;
+        ensureBaseStyle();
+        // 兜底：body 直接着色，防个别书籍对 body 强制 background
+        document.body.style.background = bg;
+        document.body.style.color = fg;
+    }
+
+    /** 设置左右页边距（CSS px） */
+    function setMargin(px) {
+        document.documentElement.style.setProperty("--mx", String(px) + "px");
+    }
+
+    /** 兼容旧调用：theme ∈ light|sepia|dark，映射到对应配色 */
     function setTheme(theme) {
         var cls = theme || "light";
         if (!/^(light|sepia|dark)$/.test(cls)) cls = "light";
-        ensureBaseStyle();
-        document.body.className = "theme-" + cls;
-        // 直接把背景色写到 html 上，防书籍 CSS 把背景撑成白色
         var bg = cls === "dark" ? "#121212" : (cls === "sepia" ? "#f5ecd9" : "#ffffff");
-        document.documentElement.style.background = bg;
+        var fg = cls === "dark" ? "#cfcfcf" : (cls === "sepia" ? "#433422" : "#2c2c2e");
+        setColors(bg, fg);
+        document.body.className = "theme-" + cls;
     }
     function setFontSize(px) {
         document.documentElement.style.setProperty("--fs", px + "px");
@@ -130,6 +148,8 @@
     global.__reader = {
         getWordInfo: getWordInfo,
         setTheme: setTheme,
+        setColors: setColors,
+        setMargin: setMargin,
         setFontSize: setFontSize,
         setLineHeight: setLineHeight
     };
