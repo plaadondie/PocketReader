@@ -1,6 +1,7 @@
 package com.pocketreader.app.ui
 
 import android.app.Activity
+import android.util.Log
 import android.view.ViewGroup
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -266,11 +267,34 @@ fun ReaderScreen(bookId: Long, onBack: () -> Unit) {
         val bgHex = "#%06X".format(colors.bg.toArgb() and 0xFFFFFF)
         val fgHex = "#%06X".format(colors.fg.toArgb() and 0xFFFFFF)
         wv.setBackgroundColor(colors.bg.toArgb())
+        // 自愈注入：每次应用前重置标记并重跑最新 reader.js，保证 window.__reader
+        // 含 setColors/setMargin（旧书页面里是老脚本，直接调用会报错中断）。
+        val js = runCatching {
+            context.assets.open("reader/reader.js").bufferedReader().use { it.readText() }
+        }.getOrNull() ?: return
+        val css = runCatching {
+            context.assets.open("reader/reader.css").bufferedReader().use { it.readText() }
+        }.getOrNull() ?: ""
+        val jsLit = JSONObject.quote(js)
+        val cssLit = JSONObject.quote(css)
         wv.evaluateJavascript(
-            "(function(){var r=window.__reader;if(!r)return;r.setColors('$bgHex','$fgHex');" +
-                "r.setMargin($marginPx);r.setFontSize($fontSize);r.setLineHeight($lineHeight);})();",
-            null,
-        )
+            "(function(){try{window.__pocketReaderLoaded=false;}catch(e){}" +
+                "var s=document.createElement('script');s.textContent=$jsLit;" +
+                "(document.head||document.documentElement).appendChild(s);" +
+                "var st=document.getElementById('pr-runtime-css');" +
+                "if(st)st.textContent=$cssLit;else{st=document.createElement('style');st.id='pr-runtime-css';" +
+                "st.textContent=$cssLit;(document.head||document.documentElement).appendChild(st);}" +
+                "var r=window.__reader;if(!r)return 'NO_READER';" +
+                "try{r.setColors('$bgHex','$fgHex');r.setMargin($marginPx);" +
+                "r.setFontSize($fontSize);r.setLineHeight($lineHeight);" +
+                "var cs=getComputedStyle(document.body);" +
+                "return JSON.stringify({ok:true,fs:cs.fontSize,lh:cs.lineHeight," +
+                "pl:cs.paddingLeft,pr:cs.paddingRight,bg:cs.backgroundColor,col:cs.color," +
+                "mx:getComputedStyle(document.documentElement).getPropertyValue('--mx')});" +
+                "}catch(e){return JSON.stringify({ok:false,err:e.message});}})();",
+        ) { raw ->
+            Log.i("PocketReader", "applyReaderCss: $raw")
+        }
     }
 
     /** 把当前 assets 里的 reader.js / reader.css 运行时注入页面，覆盖旧书里的旧版脚本 */

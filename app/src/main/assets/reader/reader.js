@@ -90,25 +90,27 @@
     /*
      * 动态注入“阅读强制样式”：加 !important 以压过书籍自带 CSS，
      * 消除左右白边，并保证 html/body 背景跟随主题（夜间模式无白边）。
-     * 运行时生效，因此旧书也会被纠正。
+     * 注意：必须每次都覆写内容（老书页面里可能残留旧版 pr-base，
+     * 其横向清零规则含 body 会压掉页边距设置）。
      */
     function ensureBaseStyle() {
         var style = document.getElementById("pr-base");
-        if (style) return style;
-        style = document.createElement("style");
-        style.id = "pr-base";
+        if (!style) {
+            style = document.createElement("style");
+            style.id = "pr-base";
+            var head = document.head || document.documentElement;
+            head.appendChild(style);
+        }
         style.textContent =
-            "html,body{margin:0!important;padding:0!important;}" +
-            "body{padding:14px var(--mx,18px) 48px!important;}" +
+            "html{margin:0!important;padding:0!important;}" +
+            "body{margin:0!important;padding:14px var(--mx,18px) 48px!important;}" +
             "html,body{background:var(--bg,#ffffff)!important;color:var(--fg,#2b2b2b)!important;}" +
-            "/* 横向清零：消除书籍自带 CSS 的左右边距/宽度约束导致的白边 */" +
-            "html,body,div,p,section,article,main,header,footer,nav,aside,figure,blockquote," +
+            "/* 横向清零：消除书籍自带 CSS 的左右边距/宽度约束导致的白边（不作用于 body，body 左右 padding 由页边距设置控制） */" +
+            "div,p,section,article,main,header,footer,nav,aside,figure,blockquote," +
             "h1,h2,h3,h4,h5,h6,dl,dd,dt,address,hr{" +
             "margin-left:0!important;margin-right:0!important;" +
             "padding-left:0!important;padding-right:0!important;" +
             "max-width:none!important;width:auto!important;}";
-        var head = document.head || document.documentElement;
-        head.appendChild(style);
         return style;
     }
 
