@@ -269,9 +269,60 @@ class EpubParser(private val context: Context) {
     private fun loadAsset(name: String): String =
         context.assets.open(name).use { it.readBytes().toString(Charsets.UTF_8) }
 
+    /**
+     * 剥离书籍自带样式，保证任何 EPUB 换肤（羊皮纸/夜间）都无白边残留：
+     * 1) 移除 `<link rel="stylesheet">` 样式表引用（含 type=text/css、href 以 .css 结尾）
+     * 2) 移除 `<style>…</style>` 块
+     * 3) 清掉内联 style 属性中的背景声明与背景色（background/background-color/background-image 等）
+     * 4) 移除标的 HTML 老式背景属性（bgcolor / background）
+     *
+     * 仅作用于章节 HTML 的样式面；正文文本、图片、脚本均原样保留。
+     * 注入的 reader.css/reader.js 是唯一合法样式源，v1.0.9 的运行时横向清零仍作兜底。
+     */
+    private fun stripBookStyles(html: String): String {
+        // 1) <style>…</style> 块（不区分大小写、跨行匹配到第一个 </style>）
+        var out = html.replace(
+            Regex("<style\\b[^>]*>[\\s\\S]*?</style\\s*>", RegexOption.IGNORE_CASE),
+            "",
+        )
+        // 2) <link rel="stylesheet"> 样式表引用（保留非样式 link，如 favicon）
+        out = out.replace(Regex("<link\\b[^>]*>", RegexOption.IGNORE_CASE)) { m ->
+            val tag = m.value
+            val lower = tag.lowercase()
+            val isStylesheet = lower.contains("stylesheet") ||
+                lower.contains("type=\"text/css\"") || lower.contains("type='text/css'") ||
+                Regex("href\\s*=\\s*[\"'][^\"']*\\.css[\"']").containsMatchIn(lower)
+            if (isStylesheet) "" else tag
+        }
+        // 3) 内联 style 属性：剔除背景相关声明（保留其余排版声明，如 text-align/margin）
+        out = out.replace(Regex("style\\s*=\\s*(\"[^\"]*\"|'[^']*')", RegexOption.IGNORE_CASE)) { m ->
+            val raw = m.value
+            val eq = raw.indexOf('=')
+            val value = raw.substring(eq + 1).trim()
+            val quote = value.firstOrNull()?.toString() ?: return@replace raw
+            val body = value.removeSurrounding("\"").removeSurrounding("'")
+            val cleaned = body
+                .replace(
+                    Regex(
+                        "(?:^|;)\\s*background(?:-color|-image|-repeat|-position|-size|-attachment|-clip|-origin)?\\s*:[^;]*;?",
+                        RegexOption.IGNORE_CASE,
+                    ),
+                    ";",
+                )
+                .replace(Regex("^\\s*;|;\\s*$"), "")
+                .replace(Regex(";\\s*;+"), ";")
+                .trim()
+            if (cleaned.isEmpty()) "" else "style=$quote$cleaned$quote"
+        }
+        // 4) 老式背景属性
+        out = out.replace(Regex("\\s+bgcolor\\s*=\\s*(\"[^\"]*\"|'[^']*')", RegexOption.IGNORE_CASE), "")
+        out = out.replace(Regex("\\s+background\\s*=\\s*(\"[^\"]*\"|'[^']*')", RegexOption.IGNORE_CASE), "")
+        return out
+    }
+
     /** 向章节 HTML 注入 viewport、阅读样式与取词脚本，统一为 UTF-8 */
     private fun injectAssets(raw: ByteArray, css: String, js: String): ByteArray {
-        val text = decodeText(raw)
+        val text = stripBookStyles(decodeText(raw))
         val meta = "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no\"/>\n" +
             "<meta http-equiv=\"Content-Type\" content=\"text/html; charset=utf-8\"/>\n" +
             "<style>\n$css\n</style>"

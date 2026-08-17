@@ -17,7 +17,7 @@
 | UI | Kotlin + Jetpack Compose（Material3） |
 | 渲染 | WebView：EPUB 章节 HTML + 注入 reader.css/reader.js 取词取句 |
 | 存储 | Room（书籍、词典元信息、词典词条）、SharedPreferences（进度/设置） |
-| EPUB | 自研解析：Zip 解压 → container.xml → OPF（manifest/spine/ncx）→ 注入资源 |
+| EPUB | 自研解析：Zip 解压 → container.xml → OPF（manifest/spine/ncx）→ 注入资源（**导入时剥离书籍自带样式**：`<link>` 样式表 / `<style>` 块 / 内联与老式背景声明，换肤永不残留白边） |
 | 词典 | 自研 TSV 导入；自研 StarDict 解析（大端索引、zlib 解压 .dz） |
 | 翻译 | OkHttp + 协程：Google gtx 免费端点 / MyMemory / 用户自定义 URL 模板 |
 
