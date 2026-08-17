@@ -13,8 +13,8 @@ android {
         applicationId = "com.pocketreader.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "1.3.0"
+        versionCode = 1
+        versionName = "0.0.1"
     }
 
     buildTypes {
