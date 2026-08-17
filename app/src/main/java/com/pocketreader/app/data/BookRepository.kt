@@ -19,23 +19,37 @@ class BookRepository(private val db: AppDatabase, private val context: Context) 
 
     suspend fun byId(id: Long): BookEntity? = db.bookDao().byId(id)
 
-    /** 导入 EPUB：解析 → 落库（含章节 JSON 与封面相对路径） */
-    suspend fun importEpub(uri: Uri): BookEntity = withContext(Dispatchers.IO) {
-        val b = parser.import(uri)
+    /** 第一步：解析 EPUB 到本地（不落库）。返回结果含自动识别的书名，供导入确认对话框预填 */
+    suspend fun prepareImport(uri: Uri): ImportedBook = withContext(Dispatchers.IO) {
+        parser.import(uri)
+    }
+
+    /** 第二步：以（可编辑后的）书名落库为书架书籍 */
+    suspend fun commitImport(book: ImportedBook, title: String): BookEntity = withContext(Dispatchers.IO) {
         val spine = JSONArray()
-        b.chapters.forEach { ch ->
+        book.chapters.forEach { ch ->
             spine.put(JSONObject().put("file", ch.file).put("title", ch.title))
         }
-        val coverRel = b.cover?.let { it.absolutePath.removePrefix(b.dir.absolutePath).trimStart('/') }
+        val coverRel = book.cover?.let { it.absolutePath.removePrefix(book.dir.absolutePath).trimStart('/') }
         val entity = BookEntity(
-            title = b.title,
-            author = b.author,
-            dirPath = b.dir.absolutePath,
+            title = title.trim().ifBlank { book.title },
+            author = book.author,
+            dirPath = book.dir.absolutePath,
             coverPath = coverRel,
             spineJson = spine.toString(),
         )
         db.bookDao().insert(entity)
         entity
+    }
+
+    /** 取消导入：清理已解压但未落库的临时书籍目录 */
+    suspend fun cancelImport(book: ImportedBook) = withContext(Dispatchers.IO) {
+        runCatching { File(book.dir.absolutePath).deleteRecursively() }
+    }
+
+    /** 旧版一步式导入（自动书名，直接落库） */
+    suspend fun importEpub(uri: Uri): BookEntity = withContext(Dispatchers.IO) {
+        commitImport(parser.import(uri), "")
     }
 
     fun chapters(book: BookEntity): List<ChapterRef> {

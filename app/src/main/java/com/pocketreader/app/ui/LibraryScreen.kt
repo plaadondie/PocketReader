@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -35,6 +37,7 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -59,6 +62,7 @@ import androidx.compose.ui.window.Dialog
 import com.pocketreader.app.App
 import com.pocketreader.app.R
 import com.pocketreader.app.data.AppContainer
+import com.pocketreader.app.data.ImportedBook
 import com.pocketreader.app.data.db.BookEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -83,6 +87,9 @@ fun LibraryScreen(
     var importStatus by remember { mutableStateOf("") }
     var importError by remember { mutableStateOf<String?>(null) }
     var deleteTarget by remember { mutableStateOf<BookEntity?>(null) }
+    // 已解析待确认导入的书籍（含自动识别的书名）
+    var pendingImport by remember { mutableStateOf<ImportedBook?>(null) }
+    var importBusy by remember { mutableStateOf(false) }
 
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -90,14 +97,37 @@ fun LibraryScreen(
         if (uri != null) scope.launch {
             importing = true
             importStatus = "正在解析 EPUB…"
-            runCatching { container.books.importEpub(uri) }
-                .onSuccess { importStatus = "" }
+            runCatching { container.books.prepareImport(uri) }
+                .onSuccess { book ->
+                    importStatus = ""
+                    pendingImport = book
+                }
                 .onFailure { e ->
                     Log.e("PocketReader", "导入 EPUB 失败", e)
                     importError = e.message ?: "导入失败"
                 }
             importing = false
         }
+    }
+
+    /** 确认导入：使用编辑后的书名落库 */
+    fun confirmImport(book: ImportedBook, title: String) {
+        scope.launch {
+            importBusy = true
+            runCatching { container.books.commitImport(book, title) }
+                .onFailure { e ->
+                    Log.e("PocketReader", "导入 EPUB 落库失败", e)
+                    importError = e.message ?: "导入失败"
+                }
+            pendingImport = null
+            importBusy = false
+        }
+    }
+
+    /** 取消导入：清理已解压目录 */
+    fun cancelImport(book: ImportedBook) {
+        scope.launch { container.books.cancelImport(book) }
+        pendingImport = null
     }
 
     Scaffold(
@@ -210,6 +240,65 @@ fun LibraryScreen(
             },
         )
     }
+
+    // 导入确认：自动识别书名，可编辑后导入
+    pendingImport?.let { book ->
+        ImportTitleDialog(
+            initialTitle = book.title,
+            busy = importBusy,
+            onConfirm = { title -> confirmImport(book, title) },
+            onCancel = { cancelImport(book) },
+        )
+    }
+}
+
+/** 导入书名编辑对话框：预填自动识别的书名（EPUB 元数据或文件名），用户可修改 */
+@Composable
+private fun ImportTitleDialog(
+    initialTitle: String,
+    busy: Boolean,
+    onConfirm: (String) -> Unit,
+    onCancel: () -> Unit,
+) {
+    var title by remember { mutableStateOf(initialTitle) }
+    AlertDialog(
+        onDismissRequest = { if (!busy) onCancel() },
+        title = { Text("导入书籍") },
+        text = {
+            Column {
+                Text(
+                    "已自动识别书名：${initialTitle.ifBlank { "（无标题）" }}，可修改后导入。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("书名") },
+                    singleLine = true,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (busy) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("正在导入…", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(title) }, enabled = title.isNotBlank() && !busy) {
+                Text("导入")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onCancel, enabled = !busy) { Text("取消") }
+        },
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)

@@ -99,10 +99,12 @@ class EpubParser(private val context: Context) {
 
             val cover = opfData.coverId?.let { opfData.manifest[it] }
                 ?.let { File(it.path) }?.takeIf { it.exists() }
-            Log.i(TAG, "import: DONE title=${opfData.title.ifBlank { "未命名书籍" }} cover=${cover?.name}")
+            val fallbackTitle = queryDisplayName(uri)
+            val finalTitle = opfData.title.ifBlank { fallbackTitle }
+            Log.i(TAG, "import: DONE title=$finalTitle (meta='${opfData.title}' file='$fallbackTitle') cover=${cover?.name}")
 
             return ImportedBook(
-                title = opfData.title.ifBlank { "未命名书籍" },
+                title = finalTitle,
                 author = opfData.author,
                 dir = bookDir,
                 cover = cover,
@@ -114,6 +116,20 @@ class EpubParser(private val context: Context) {
     }
 
     // ---------------------------------------------------------------- 解压
+
+    /** 从 ContentResolver 查询文件显示名（去除扩展名；失败回退"未命名书籍"） */
+    private fun queryDisplayName(uri: Uri): String {
+        val name = runCatching {
+            context.contentResolver.query(
+                uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                null, null, null,
+            )?.use { c ->
+                if (c.moveToFirst()) c.getString(0).orEmpty() else ""
+            }.orEmpty()
+        }.getOrDefault("")
+        val base = name.substringBeforeLast('.', name).ifBlank { "未命名书籍" }
+        return base
+    }
 
     private fun unzip(zip: File, dest: File) {
         ZipInputStream(zip.inputStream().buffered()).use { zis ->
