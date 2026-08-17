@@ -97,6 +97,12 @@
         style.textContent =
             "html,body{margin:0!important;padding:0!important;}" +
             "body{padding:14px 0 48px!important;}" +
+            "/* 横向清零：消除书籍自带 CSS 的左右边距/宽度约束导致的白边 */" +
+            "html,body,div,p,section,article,main,header,footer,nav,aside,figure,blockquote," +
+            "h1,h2,h3,h4,h5,h6,dl,dd,dt,address,hr{" +
+            "margin-left:0!important;margin-right:0!important;" +
+            "padding-left:0!important;padding-right:0!important;" +
+            "max-width:none!important;width:auto!important;}" +
             "body.theme-light{background:#ffffff!important;color:#2c2c2e!important;}" +
             "body.theme-sepia{background:#f5ecd9!important;color:#433422!important;}" +
             "body.theme-dark{background:#121212!important;color:#cfcfcf!important;}";

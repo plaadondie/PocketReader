@@ -144,7 +144,7 @@ private fun themeScheme(theme: String): ColorScheme = when (theme) {
 
 /**
  * 阅读器（微信读书式）：
- * - 上下滑动翻页时自动进入全屏沉浸；点击页面空白处退出沉浸
+ * - 上下滑动翻页时自动进入全屏沉浸；点击页面空白处或双指向内捏合退出沉浸
  * - 顶部细栏：返回 + 章节标题；底部控制栏：上一章/下一章/目录/A-/A+/主题
  * - 主题应用到整个界面（含 WebView 背景与网页内容，夜间无白边）
  * - 进度精确到像素级保存与恢复
@@ -398,6 +398,8 @@ fun ReaderScreen(bookId: Long, onBack: () -> Unit) {
                                 immersive = true
                             }
                         }
+                        // 双指向内捏合 → 退出沉浸模式
+                        onPinchIn = { immersive = false }
                     }
                 },
                 modifier = Modifier.fillMaxSize(),

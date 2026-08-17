@@ -31,6 +31,9 @@ class ReaderWebView @JvmOverloads constructor(
     /** 滚动回调（用于滑动时自动进入沉浸） */
     var onScroll: ((Int, Int) -> Unit)? = null
 
+    /** 双指向内捏合回调（用于退出沉浸模式） */
+    var onPinchIn: (() -> Unit)? = null
+
     private val doubleTapWindowMs = 380L
     private val doubleTapSlopPx = 70f
     private val singleTapDelayMs = 330L
@@ -45,15 +48,46 @@ class ReaderWebView @JvmOverloads constructor(
     private var lastTapY = 0f
     private var pendingSingle: Runnable? = null
 
+    // 双指捏合状态
+    private var pinchStartDist = -1f
+    private var pinchFired = false
+
+    private fun twoFingerDist(e: MotionEvent): Float =
+        hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1))
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = event.x
                 downY = event.y
                 moved = false
+                pinchStartDist = -1f
+                pinchFired = false
+            }
+
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                // 第二根手指落下：记录起始距离，准备捏合判定
+                if (event.pointerCount == 2) {
+                    pinchStartDist = twoFingerDist(event)
+                    pinchFired = false
+                    cancelPendingSingle()
+                }
+            }
+
+            MotionEvent.ACTION_POINTER_UP -> {
+                pinchStartDist = -1f
+                pinchFired = false
             }
 
             MotionEvent.ACTION_MOVE -> {
+                if (event.pointerCount == 2 && pinchStartDist > 0 && !pinchFired) {
+                    val d = twoFingerDist(event)
+                    // 两指间距缩短 15% 以上 → 判定为“向内捏合”
+                    if (d < pinchStartDist * 0.85f) {
+                        pinchFired = true
+                        onPinchIn?.invoke()
+                    }
+                }
                 if (!moved) {
                     val slop = ViewConfiguration.get(context).scaledTouchSlop
                     if (abs(event.x - downX) > slop || abs(event.y - downY) > slop) {
@@ -64,6 +98,8 @@ class ReaderWebView @JvmOverloads constructor(
             }
 
             MotionEvent.ACTION_UP -> {
+                pinchStartDist = -1f
+                pinchFired = false
                 val quick = event.eventTime - event.downTime < maxTapDurationMs
                 if (!moved && quick) {
                     val now = System.currentTimeMillis()
@@ -93,7 +129,11 @@ class ReaderWebView @JvmOverloads constructor(
                 }
             }
 
-            MotionEvent.ACTION_CANCEL -> cancelPendingSingle()
+            MotionEvent.ACTION_CANCEL -> {
+                pinchStartDist = -1f
+                pinchFired = false
+                cancelPendingSingle()
+            }
         }
         return super.onTouchEvent(event)
     }
