@@ -84,10 +84,35 @@
         return JSON.stringify({ word: w.word, sentence: sentence });
     }
 
+    /*
+     * 动态注入“阅读强制样式”：加 !important 以压过书籍自带 CSS，
+     * 消除左右白边，并保证 html/body 背景跟随主题（夜间模式无白边）。
+     * 运行时生效，因此旧书（导入时注入的旧 css）也会被纠正。
+     */
+    function ensureBaseStyle() {
+        var style = document.getElementById("pr-base");
+        if (style) return style;
+        style = document.createElement("style");
+        style.id = "pr-base";
+        style.textContent =
+            "html,body{margin:0!important;padding:0!important;}" +
+            "body{padding:14px 0 48px!important;}" +
+            "body.theme-light{background:#ffffff!important;color:#2c2c2e!important;}" +
+            "body.theme-sepia{background:#f5ecd9!important;color:#433422!important;}" +
+            "body.theme-dark{background:#121212!important;color:#cfcfcf!important;}";
+        var head = document.head || document.documentElement;
+        head.appendChild(style);
+        return style;
+    }
+
     function setTheme(theme) {
         var cls = theme || "light";
         if (!/^(light|sepia|dark)$/.test(cls)) cls = "light";
+        ensureBaseStyle();
         document.body.className = "theme-" + cls;
+        // 直接把背景色写到 html 上，防书籍 CSS 把背景撑成白色
+        var bg = cls === "dark" ? "#121212" : (cls === "sepia" ? "#f5ecd9" : "#ffffff");
+        document.documentElement.style.background = bg;
     }
     function setFontSize(px) {
         document.documentElement.style.setProperty("--fs", px + "px");

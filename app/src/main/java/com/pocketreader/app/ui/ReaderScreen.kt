@@ -8,7 +8,6 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,7 +63,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -145,9 +144,10 @@ private fun themeScheme(theme: String): ColorScheme = when (theme) {
 
 /**
  * 阅读器（微信读书式）：
- * - 点击空白处切换全屏沉浸；滑动翻页时自动进入沉浸
+ * - 上下滑动翻页时自动进入全屏沉浸；点击页面空白处退出沉浸
  * - 顶部细栏：返回 + 章节标题；底部控制栏：上一章/下一章/目录/A-/A+/主题
- * - 主题应用到整个界面；进度精确到像素级保存与恢复
+ * - 主题应用到整个界面（含 WebView 背景与网页内容，夜间无白边）
+ * - 进度精确到像素级保存与恢复
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -216,8 +216,14 @@ fun ReaderScreen(bookId: Long, onBack: () -> Unit) {
 
     fun applyReaderCss() {
         val wv = webView ?: return
+        val bgColor = when (readerTheme) {
+            "dark" -> Color(0xFF121212)
+            "sepia" -> Color(0xFFF5ECD9)
+            else -> Color(0xFFFFFFFF)
+        }
+        wv.setBackgroundColor(bgColor.toArgb())
         wv.evaluateJavascript(
-            "(function(){var r=window.__reader;if(!r)return;r.setFontSize($fontSize);r.setLineHeight($lineHeight);r.setTheme('$readerTheme');})();",
+            "(function(){var r=window.__reader;if(!r)return;r.setTheme('$readerTheme');r.setFontSize($fontSize);r.setLineHeight($lineHeight);})();",
             null,
         )
     }
@@ -291,7 +297,12 @@ fun ReaderScreen(bookId: Long, onBack: () -> Unit) {
     fun handleProbe(doubleTap: Boolean, x: Int, y: Int) {
         val wv = webView ?: return
         wv.evaluateJavascript("window.__reader.getWordInfo($x,$y);") { raw ->
-            val info = parseProbe(raw) ?: return@evaluateJavascript
+            val info = parseProbe(raw)
+            if (info == null) {
+                // 点到空白处（无文字）→ 退出沉浸模式
+                if (immersive) immersive = false
+                return@evaluateJavascript
+            }
             if (doubleTap) {
                 scope.launch {
                     busy = true; wordCard = null
@@ -367,6 +378,7 @@ fun ReaderScreen(bookId: Long, onBack: () -> Unit) {
                         settings.loadWithOverviewMode = false
                         settings.useWideViewPort = false
                         settings.cacheMode = WebSettings.LOAD_DEFAULT
+                        overScrollMode = android.view.View.OVER_SCROLL_NEVER
                         webViewClient = object : WebViewClient() {
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
@@ -391,20 +403,6 @@ fun ReaderScreen(bookId: Long, onBack: () -> Unit) {
                 modifier = Modifier.fillMaxSize(),
                 update = { webView = it },
             )
-
-            // ── 点击空白区域切换沉浸（覆盖在 WebView 上方的透明层） ──────
-            // 仅在没有弹层、没有菜单时响应；tap 不消费事件让 WebView 继续处理长按/双击
-            if (!showChapters && !showThemeMenu && wordCard == null && sentenceUi == null && !busy) {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .pointerInput(immersive) {
-                            detectTapGestures(
-                                onTap = { immersive = !immersive },
-                            )
-                        }
-                )
-            }
 
             // ── 顶部细栏（沉浸时隐藏） ────────────────────────────────────
             if (!immersive) {
