@@ -28,6 +28,9 @@ class ReaderWebView @JvmOverloads constructor(
     /** 双击回调 */
     var onSentenceTap: ((Int, Int) -> Unit)? = null
 
+    /** 滚动回调（用于滑动时自动进入沉浸） */
+    var onScroll: ((Int, Int) -> Unit)? = null
+
     private val doubleTapWindowMs = 380L
     private val doubleTapSlopPx = 70f
     private val singleTapDelayMs = 330L
@@ -93,6 +96,11 @@ class ReaderWebView @JvmOverloads constructor(
             MotionEvent.ACTION_CANCEL -> cancelPendingSingle()
         }
         return super.onTouchEvent(event)
+    }
+
+    override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+        super.onScrollChanged(l, t, oldl, oldt)
+        onScroll?.invoke(t, oldt)
     }
 
     override fun onDetachedFromWindow() {

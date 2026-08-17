@@ -18,8 +18,10 @@ data class BookEntity(
     val addedAt: Long = System.currentTimeMillis(),
     /** 阅读进度：上次章节下标 */
     var lastChapter: Int = 0,
-    /** 阅读进度：上次滚动百分比 0-100 */
+    /** 阅读进度：上次滚动百分比 0-100（兼容旧数据） */
     var lastPercent: Int = 0,
+    /** 阅读进度：上次绝对滚动像素（精确到段落级） */
+    var lastScrollY: Int = 0,
 )
 
 /** 词典元信息 */

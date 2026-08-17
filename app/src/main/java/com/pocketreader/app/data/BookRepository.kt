@@ -51,8 +51,8 @@ class BookRepository(private val db: AppDatabase, private val context: Context) 
     fun coverFile(book: BookEntity): File? =
         book.coverPath?.let { File(book.dirPath, it) }?.takeIf { it.exists() }
 
-    suspend fun saveProgress(bookId: Long, chapter: Int, percent: Int) {
-        db.bookDao().saveProgress(bookId, chapter, percent.coerceIn(0, 100))
+    suspend fun saveProgress(bookId: Long, chapter: Int, percent: Int, scrollY: Int) {
+        db.bookDao().saveProgress(bookId, chapter, percent.coerceIn(0, 100), scrollY.coerceAtLeast(0))
     }
 
     suspend fun delete(book: BookEntity) = withContext(Dispatchers.IO) {

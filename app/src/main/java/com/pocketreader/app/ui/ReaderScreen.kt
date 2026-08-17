@@ -8,6 +8,7 @@ import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -63,6 +64,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,6 +78,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.pocketreader.app.App
 import com.pocketreader.app.data.db.BookEntity
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -98,7 +101,6 @@ private fun parseProbe(raw: String?): WordProbe? {
 /** 单词弹层状态 */
 private sealed interface WordCardUi {
     val word: String
-
     data class Dict(override val word: String, val dictName: String, val definition: String) : WordCardUi
     data class Online(override val word: String, val text: String) : WordCardUi
     data class Miss(override val word: String) : WordCardUi
@@ -113,60 +115,39 @@ private data class SentenceUi(
     val translating: Boolean get() = translation == null && error == null
 }
 
-/** 阅读主题 → 全界面配色（白底 / 羊皮纸 / 夜间，跟随阅读主题统一变化） */
+/** 阅读主题 → 全界面配色 */
 private fun themeScheme(theme: String): ColorScheme = when (theme) {
     "dark" -> darkColorScheme(
-        background = Color(0xFF101014),
-        surface = Color(0xFF1B1B22),
-        surfaceContainer = Color(0xFF1B1B22),
-        onSurface = Color(0xFFE8E6E3),
-        onSurfaceVariant = Color(0xFFB0AEAA),
-        primary = Color(0xFFBB86FC),
-        onPrimary = Color(0xFF1B1B22),
-        primaryContainer = Color(0xFF332244),
-        onPrimaryContainer = Color(0xFFE9D6FF),
-        surfaceVariant = Color(0xFF26262E),
-        outline = Color(0xFF8A8884),
-        error = Color(0xFFCF6679),
+        background = Color(0xFF101014), surface = Color(0xFF1B1B22),
+        surfaceContainer = Color(0xFF1B1B22), onSurface = Color(0xFFE8E6E3),
+        onSurfaceVariant = Color(0xFFB0AEAA), primary = Color(0xFFBB86FC),
+        onPrimary = Color(0xFF1B1B22), primaryContainer = Color(0xFF332244),
+        onPrimaryContainer = Color(0xFFE9D6FF), surfaceVariant = Color(0xFF26262E),
+        outline = Color(0xFF8A8884), error = Color(0xFFCF6679),
     )
-
     "sepia" -> lightColorScheme(
-        background = Color(0xFFF5ECD9),
-        surface = Color(0xFFEDE3CC),
-        surfaceContainer = Color(0xFFE5DAC0),
-        onSurface = Color(0xFF4B3B2A),
-        onSurfaceVariant = Color(0xFF7A6A55),
-        primary = Color(0xFF8A6D3B),
-        onPrimary = Color(0xFFFFFBF0),
-        primaryContainer = Color(0xFFE3D2B4),
-        onPrimaryContainer = Color(0xFF4B3B2A),
-        surfaceVariant = Color(0xFFE4D8BE),
-        outline = Color(0xFF9A8B74),
-        error = Color(0xFFB3261E),
+        background = Color(0xFFF5ECD9), surface = Color(0xFFEDE3CC),
+        surfaceContainer = Color(0xFFE5DAC0), onSurface = Color(0xFF4B3B2A),
+        onSurfaceVariant = Color(0xFF7A6A55), primary = Color(0xFF8A6D3B),
+        onPrimary = Color(0xFFFFFBF0), primaryContainer = Color(0xFFE3D2B4),
+        onPrimaryContainer = Color(0xFF4B3B2A), surfaceVariant = Color(0xFFE4D8BE),
+        outline = Color(0xFF9A8B74), error = Color(0xFFB3261E),
     )
-
     else -> lightColorScheme(
-        background = Color(0xFFFFFFFF),
-        surface = Color(0xFFF7F7F5),
-        surfaceContainer = Color(0xFFEFEFED),
-        onSurface = Color(0xFF2B2B2B),
-        onSurfaceVariant = Color(0xFF6E6E6E),
-        primary = Color(0xFF2F6FD6),
-        onPrimary = Color(0xFFFFFFFF),
-        primaryContainer = Color(0xFFDCE7FB),
-        onPrimaryContainer = Color(0xFF1B3A6B),
-        surfaceVariant = Color(0xFFECECEA),
-        outline = Color(0xFF979797),
-        error = Color(0xFFB3261E),
+        background = Color(0xFFFFFFFF), surface = Color(0xFFF7F7F5),
+        surfaceContainer = Color(0xFFEFEFED), onSurface = Color(0xFF2B2B2B),
+        onSurfaceVariant = Color(0xFF6E6E6E), primary = Color(0xFF2F6FD6),
+        onPrimary = Color(0xFFFFFFFF), primaryContainer = Color(0xFFDCE7FB),
+        onPrimaryContainer = Color(0xFF1B3A6B), surfaceVariant = Color(0xFFECECEA),
+        outline = Color(0xFF979797), error = Color(0xFFB3261E),
     )
 }
 
 /**
- * 阅读器（微信读书式沉浸阅读）：
- * - 全屏沉浸（隐藏系统状态栏/导航栏），系统返回键退出
- * - 顶部细栏：返回 + 章节标题；底部控制栏：上一章/目录/进度/字号/主题
- * - 主题（白底/羊皮纸/夜间）应用到整个阅读界面（含顶栏、底栏、弹层）
- * - 单击单词查词、双击整句翻译；退出/切后台自动记忆阅读位置
+ * 阅读器（微信读书式）：
+ * - 点击空白处切换全屏沉浸；滑动翻页时自动进入沉浸
+ * - 顶部细栏：返回 + 章节标题；底部控制栏：上一章/下一章/目录/A-/A+/主题
+ * - 主题应用到整个界面；进度精确到像素级保存与恢复
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -178,7 +159,6 @@ fun ReaderScreen(bookId: Long, onBack: () -> Unit) {
     LaunchedEffect(bookId) { book = container.books.byId(bookId) }
 
     val chapters = remember(book) { book?.let { container.books.chapters(it) } ?: emptyList() }
-    // 初始为 -1，待书籍元数据就绪后恢复上次章节下标
     var chapterIndex by rememberSaveable(bookId) { mutableIntStateOf(-1) }
     var fontSize by rememberSaveable(bookId) { mutableIntStateOf(container.settings.fontSp) }
     var lineHeight by rememberSaveable(bookId) { mutableFloatStateOf(container.settings.lineHeight) }
@@ -190,25 +170,30 @@ fun ReaderScreen(bookId: Long, onBack: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var showChapters by remember { mutableStateOf(false) }
     var showThemeMenu by remember { mutableStateOf(false) }
+    // 沉浸模式：true = 隐藏系统栏 + 控制栏
+    var immersive by rememberSaveable(bookId) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    // 全屏沉浸（隐藏系统状态栏与导航栏）；离开阅读器时恢复
+    // ── 沉浸模式控制 ────────────────────────────────────────────────────────
     val window = (context as? Activity)?.window
-    DisposableEffect(Unit) {
-        if (window != null) {
+    fun setImmersive(on: Boolean) {
+        if (window == null) return
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        if (on) {
             WindowCompat.setDecorFitsSystemWindows(window, false)
-            val controller = WindowInsetsControllerCompat(window, window.decorView)
             controller.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(WindowInsetsCompat.Type.systemBars())
-        }
-        onDispose {
-            if (window != null) {
-                val controller = WindowInsetsControllerCompat(window, window.decorView)
-                controller.show(WindowInsetsCompat.Type.systemBars())
-            }
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
         }
     }
+    // 初始进入时不强制沉浸，等用户交互触发
+    DisposableEffect(Unit) {
+        onDispose { setImmersive(false) }
+    }
+    // immersive 状态变化时同步系统栏
+    LaunchedEffect(immersive) { setImmersive(immersive) }
 
     LaunchedEffect(book) {
         val b = book ?: return@LaunchedEffect
@@ -237,32 +222,41 @@ fun ReaderScreen(bookId: Long, onBack: () -> Unit) {
         )
     }
 
-    fun restoreScroll(percent: Int) {
+    /** 用绝对像素恢复滚动位置（比百分比精确到段落级） */
+    fun restoreScroll(scrollY: Int) {
         val wv = webView ?: return
-        if (percent > 0) {
+        if (scrollY > 0) {
             wv.evaluateJavascript(
-                "(function(){var d=document.documentElement;var h=d.scrollHeight-window.innerHeight;if(h>0)window.scrollTo(0,Math.round(h*$percent/100));})();",
+                "(function(){window.scrollTo(0,$scrollY);})();",
                 null,
             )
         }
     }
 
-    fun readScrollPercent(callback: (Int) -> Unit) {
+    fun readScrollState(callback: (percent: Int, scrollY: Int) -> Unit) {
         val wv = webView ?: run {
-            callback(book?.lastPercent ?: 0)
+            callback(book?.lastPercent ?: 0, book?.lastScrollY ?: 0)
             return
         }
         wv.evaluateJavascript(
-            "(function(){var d=document.documentElement;var h=d.scrollHeight-window.innerHeight;var p=h>0?Math.round(window.scrollY/h*100):0;return String(p);})();"
+            "(function(){var d=document.documentElement;var h=d.scrollHeight-window.innerHeight;" +
+                "var p=h>0?Math.round(window.scrollY/h*100):0;" +
+                "return JSON.stringify({p:p,y:window.scrollY});})();"
         ) { raw ->
-            callback(runCatching { raw.trim().toInt() }.getOrDefault(book?.lastPercent ?: 0))
+            val parsed = runCatching {
+                val o = JSONObject(raw.trim().removeSurrounding("\"").replace("\\\"", "\""))
+                Pair(o.optInt("p", 0), o.optInt("y", 0))
+            }.getOrDefault(Pair(book?.lastPercent ?: 0, book?.lastScrollY ?: 0))
+            callback(parsed.first, parsed.second)
         }
     }
 
     fun persistProgress() {
         val b = book ?: return
         if (chapterIndex < 0) return
-        readScrollPercent { p -> scope.launch { container.books.saveProgress(b.id, chapterIndex, p) } }
+        readScrollState { p, y ->
+            scope.launch { container.books.saveProgress(b.id, chapterIndex, p, y) }
+        }
     }
 
     // 系统返回键：先保存进度再退出
@@ -300,8 +294,7 @@ fun ReaderScreen(bookId: Long, onBack: () -> Unit) {
             val info = parseProbe(raw) ?: return@evaluateJavascript
             if (doubleTap) {
                 scope.launch {
-                    busy = true
-                    wordCard = null
+                    busy = true; wordCard = null
                     val text = info.sentence.ifBlank { info.word }
                     sentenceUi = SentenceUi(source = text)
                     val result = container.translator.translate(text)
@@ -313,8 +306,7 @@ fun ReaderScreen(bookId: Long, onBack: () -> Unit) {
                 }
             } else {
                 scope.launch {
-                    busy = true
-                    sentenceUi = null
+                    busy = true; sentenceUi = null
                     val hit = container.dictionaries.lookup(info.word)
                     wordCard = when {
                         hit != null -> WordCardUi.Dict(info.word, hit.meta.name, hit.entry.definition)
@@ -335,10 +327,10 @@ fun ReaderScreen(bookId: Long, onBack: () -> Unit) {
 
     // 章节加载
     LaunchedEffect(book?.id, chapterIndex) { loadChapter() }
-    // 样式（字号/行高/主题）变化只刷 CSS，不重载页面
+    // 样式变化只刷 CSS
     LaunchedEffect(fontSize, lineHeight, readerTheme) { applyReaderCss() }
 
-    // 退出/后台时保存阅读位置
+    // 退出/后台时保存
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -353,11 +345,9 @@ fun ReaderScreen(bookId: Long, onBack: () -> Unit) {
 
     val scheme = themeScheme(readerTheme)
     MaterialTheme(colorScheme = scheme) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(scheme.background),
-        ) {
+        Box(Modifier.fillMaxSize().background(scheme.background)) {
+
+            // ── WebView（带滑动检测 → 自动进入沉浸） ──────────────────────
             AndroidView(
                 factory = { ctx ->
                     ReaderWebView(ctx).apply {
@@ -381,98 +371,112 @@ fun ReaderScreen(bookId: Long, onBack: () -> Unit) {
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
                                 applyReaderCss()
+                                // CSS 应用后延迟恢复滚动位置，确保排版已稳定
                                 if (chapterIndex == book?.lastChapter) {
-                                    restoreScroll(book?.lastPercent ?: 0)
+                                    val savedY = book?.lastScrollY ?: 0
+                                    view?.postDelayed({ restoreScroll(savedY) }, 120)
                                 }
                             }
                         }
                         onWordTap = { x, y -> handleProbe(false, x, y) }
                         onSentenceTap = { x, y -> handleProbe(true, x, y) }
+                        // 滑动翻页时自动进入沉浸
+                        onScroll = { scrollY, oldScrollY ->
+                            if (kotlin.math.abs(scrollY - oldScrollY) > 30 && !immersive) {
+                                immersive = true
+                            }
+                        }
                     }
                 },
                 modifier = Modifier.fillMaxSize(),
                 update = { webView = it },
             )
 
-            // 顶部细栏：返回 + 章节标题
-            Row(
-                Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .background(scheme.surface.copy(alpha = 0.92f)),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = { persistProgress(); onBack() }) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回书架")
-                }
-                Text(
-                    chapters.getOrNull(chapterIndex)?.title ?: "",
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
+            // ── 点击空白区域切换沉浸（覆盖在 WebView 上方的透明层） ──────
+            // 仅在没有弹层、没有菜单时响应；tap 不消费事件让 WebView 继续处理长按/双击
+            if (!showChapters && !showThemeMenu && wordCard == null && sentenceUi == null && !busy) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .pointerInput(immersive) {
+                            detectTapGestures(
+                                onTap = { immersive = !immersive },
+                            )
+                        }
                 )
-                Spacer(Modifier.width(48.dp)) // 平衡左右留白
             }
 
-            // 底部控制栏（状态栏置于下端；原“单击查词·翻译”提示条已删除）
-            Row(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .background(scheme.surface.copy(alpha = 0.95f))
-                    .padding(horizontal = 4.dp, vertical = 2.dp)
-                    .navigationBarsPadding(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceEvenly,
-            ) {
-                IconButton(onClick = { jumpToChapter(chapterIndex - 1) }, enabled = chapterIndex > 0) {
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "上一章")
-                }
-                IconButton(onClick = { showChapters = true }) {
-                    Icon(Icons.Default.List, contentDescription = "目录")
-                }
-                Text(
-                    "${chapterIndex + 1}/${chapters.size}　${book?.lastPercent ?: 0}%",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                IconButton(onClick = { changeFont(-1) }) { Text("A-", style = MaterialTheme.typography.labelLarge) }
-                IconButton(onClick = { changeFont(1) }) { Text("A+", style = MaterialTheme.typography.labelLarge) }
-                Box {
-                    IconButton(onClick = { showThemeMenu = true }) {
-                        Icon(
-                            when (readerTheme) {
-                                "dark" -> Icons.Default.DarkMode
-                                "sepia" -> Icons.Default.LightMode
-                                else -> Icons.Default.Contrast
-                            },
-                            contentDescription = "主题",
-                        )
+            // ── 顶部细栏（沉浸时隐藏） ────────────────────────────────────
+            if (!immersive) {
+                Row(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .background(scheme.surface.copy(alpha = 0.92f)),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = { persistProgress(); onBack() }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回书架")
                     }
-                    DropdownMenu(expanded = showThemeMenu, onDismissRequest = { showThemeMenu = false }) {
-                        DropdownMenuItem(
-                            text = { Text("☀ 白底") },
-                            onClick = { cycleTheme("light") },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("📖 羊皮纸") },
-                            onClick = { cycleTheme("sepia") },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("🌙 夜间") },
-                            onClick = { cycleTheme("dark") },
-                        )
-                    }
+                    Text(
+                        chapters.getOrNull(chapterIndex)?.title ?: "",
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(48.dp))
                 }
             }
 
-            // 底部弹层（查词/翻译），位于控制栏上方
+            // ── 底部控制栏（沉浸时隐藏；无进度显示） ──────────────────────
+            if (!immersive) {
+                Row(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(scheme.surface.copy(alpha = 0.95f))
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                        .navigationBarsPadding(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                ) {
+                    IconButton(onClick = { jumpToChapter(chapterIndex - 1) }, enabled = chapterIndex > 0) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "上一章")
+                    }
+                    IconButton(onClick = { jumpToChapter(chapterIndex + 1) }, enabled = chapterIndex < chapters.lastIndex) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "下一章")
+                    }
+                    IconButton(onClick = { showChapters = true }) {
+                        Icon(Icons.Default.List, contentDescription = "目录")
+                    }
+                    IconButton(onClick = { changeFont(-1) }) { Text("A-", style = MaterialTheme.typography.labelLarge) }
+                    IconButton(onClick = { changeFont(1) }) { Text("A+", style = MaterialTheme.typography.labelLarge) }
+                    Box {
+                        IconButton(onClick = { showThemeMenu = true }) {
+                            Icon(
+                                when (readerTheme) {
+                                    "dark" -> Icons.Default.DarkMode
+                                    "sepia" -> Icons.Default.LightMode
+                                    else -> Icons.Default.Contrast
+                                },
+                                contentDescription = "主题",
+                            )
+                        }
+                        DropdownMenu(expanded = showThemeMenu, onDismissRequest = { showThemeMenu = false }) {
+                            DropdownMenuItem(text = { Text("☀ 白底") }, onClick = { cycleTheme("light") })
+                            DropdownMenuItem(text = { Text("📖 羊皮纸") }, onClick = { cycleTheme("sepia") })
+                            DropdownMenuItem(text = { Text("🌙 夜间") }, onClick = { cycleTheme("dark") })
+                        }
+                    }
+                }
+            }
+
+            // ── 弹层（查词/翻译），始终可见不受沉浸影响 ───────────────────
             Column(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 12.dp, bottom = 64.dp),
+                    .padding(start = 12.dp, end = 12.dp, bottom = if (immersive) 16.dp else 64.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (busy) {
@@ -482,14 +486,8 @@ fun ReaderScreen(bookId: Long, onBack: () -> Unit) {
                         tonalElevation = 3.dp,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Row(
-                            Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                            )
+                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                             Spacer(Modifier.width(10.dp))
                             Text("查询中…", style = MaterialTheme.typography.bodySmall)
                         }
@@ -503,32 +501,22 @@ fun ReaderScreen(bookId: Long, onBack: () -> Unit) {
         // 章节列表
         if (showChapters) {
             ModalBottomSheet(onDismissRequest = { showChapters = false }) {
-                Text(
-                    "章节列表",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                )
+                Text("章节列表", style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
                 LazyColumn(Modifier.heightIn(max = 480.dp)) {
                     itemsIndexed(chapters) { index, ref ->
                         val selected = index == chapterIndex
                         Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable { jumpToChapter(index) }
-                                .background(
-                                    if (selected) MaterialTheme.colorScheme.primaryContainer
-                                    else MaterialTheme.colorScheme.surface
-                                )
+                            Modifier.fillMaxWidth().clickable { jumpToChapter(index) }
+                                .background(if (selected) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surface)
                                 .padding(horizontal = 20.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                ref.title,
-                                style = MaterialTheme.typography.bodyMedium,
+                            Text(ref.title, style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                                 color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                                else MaterialTheme.colorScheme.onSurface,
-                            )
+                                else MaterialTheme.colorScheme.onSurface)
                         }
                         HorizontalDivider()
                     }
@@ -544,59 +532,36 @@ fun ReaderScreen(bookId: Long, onBack: () -> Unit) {
 @Composable
 private fun WordCard(state: WordCardUi, onClose: () -> Unit) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 6.dp,
-        shadowElevation = 6.dp,
-        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 6.dp, shadowElevation = 6.dp, modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(14.dp).heightIn(max = 280.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    state.word,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f),
-                )
+                Text(state.word, style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 IconButton(onClick = onClose, modifier = Modifier.size(30.dp)) {
                     Icon(Icons.Default.Close, contentDescription = "关闭", modifier = Modifier.size(18.dp))
                 }
             }
             when (state) {
                 is WordCardUi.Dict -> {
-                    Text(
-                        "词典：${state.dictName}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline,
-                    )
+                    Text("词典：${state.dictName}", style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline)
                     Spacer(Modifier.height(6.dp))
-                    Text(
-                        state.definition,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.verticalScroll(rememberScrollState()),
-                    )
+                    Text(state.definition, style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.verticalScroll(rememberScrollState()))
                 }
-
                 is WordCardUi.Online -> {
-                    Text(
-                        "在线翻译",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline,
-                    )
+                    Text("在线翻译", style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.outline)
                     Spacer(Modifier.height(6.dp))
-                    Text(
-                        state.text,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.verticalScroll(rememberScrollState()),
-                    )
+                    Text(state.text, style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.verticalScroll(rememberScrollState()))
                 }
-
                 is WordCardUi.Miss -> {
-                    Text(
-                        "词典未收录「${state.word}」，在线翻译也失败了。",
+                    Text("词典未收录「${state.word}」，在线翻译也失败了。",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.outline,
-                    )
+                        color = MaterialTheme.colorScheme.outline)
                 }
             }
         }
@@ -606,53 +571,35 @@ private fun WordCard(state: WordCardUi, onClose: () -> Unit) {
 @Composable
 private fun SentenceCard(state: SentenceUi, onClose: () -> Unit) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 6.dp,
-        shadowElevation = 6.dp,
-        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 6.dp, shadowElevation = 6.dp, modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(14.dp).heightIn(max = 320.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "整句翻译",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f),
-                )
+                Text("整句翻译", style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 IconButton(onClick = onClose, modifier = Modifier.size(30.dp)) {
                     Icon(Icons.Default.Close, contentDescription = "关闭", modifier = Modifier.size(18.dp))
                 }
             }
-            Text(
-                state.source,
-                style = MaterialTheme.typography.bodyMedium,
+            Text(state.source, style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-            )
+                modifier = Modifier.verticalScroll(rememberScrollState()))
             Spacer(Modifier.height(10.dp))
             HorizontalDivider()
             Spacer(Modifier.height(10.dp))
             when {
-                state.translating -> {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(10.dp))
-                        Text("翻译中…", style = MaterialTheme.typography.bodySmall)
-                    }
+                state.translating -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text("翻译中…", style = MaterialTheme.typography.bodySmall)
                 }
-
-                state.error != null -> Text(
-                    state.error,
+                state.error != null -> Text(state.error,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error,
-                )
-
-                else -> Text(
-                    state.translation ?: "",
+                    color = MaterialTheme.colorScheme.error)
+                else -> Text(state.translation ?: "",
                     style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                )
+                    modifier = Modifier.verticalScroll(rememberScrollState()))
             }
         }
     }

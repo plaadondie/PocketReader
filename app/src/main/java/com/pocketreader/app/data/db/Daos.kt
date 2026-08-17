@@ -21,8 +21,8 @@ interface BookDao {
     @Query("DELETE FROM books WHERE id = :id")
     suspend fun delete(id: Long)
 
-    @Query("UPDATE books SET lastChapter = :chapter, lastPercent = :percent WHERE id = :id")
-    suspend fun saveProgress(id: Long, chapter: Int, percent: Int)
+    @Query("UPDATE books SET lastChapter = :chapter, lastPercent = :percent, lastScrollY = :scrollY WHERE id = :id")
+    suspend fun saveProgress(id: Long, chapter: Int, percent: Int, scrollY: Int)
 }
 
 @Dao
